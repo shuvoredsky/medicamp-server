@@ -39,10 +39,20 @@ const verifyFireBaseToken = async (req, res, next) => {
 
 async function run() {
   try {
-    // const ItemsCollection = client.db("itemsDB").collection("items");
-    // Connect the client to the server	(optional starting in v4.7)
+    const campsCollection = client.db("campDB").collection("camps");
     await client.connect();
-    // Send a ping to confirm a successful connection
+
+    app.post("/camps", async (req, res) => {
+      try {
+        const campData = req.body;
+        const result = await campsCollection.insertOne(campData);
+        res.send(result); // returns insertedId if successful
+      } catch (err) {
+        console.error(err);
+        res.status(500).send({ message: "Failed to insert camp" });
+      }
+    });
+
     await client.db("admin").command({ ping: 1 });
     console.log(
       "Pinged your deployment. You successfully connected to MongoDB!"
