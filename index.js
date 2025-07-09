@@ -46,7 +46,7 @@ async function run() {
       try {
         const campData = req.body;
         const result = await campsCollection.insertOne(campData);
-        res.send(result); // returns insertedId if successful
+        res.send(result);
       } catch (err) {
         console.error(err);
         res.status(500).send({ message: "Failed to insert camp" });
@@ -54,6 +54,15 @@ async function run() {
     });
 
     app.get("/camps", async (req, res) => {
+      const result = await campsCollection
+        .find()
+        .sort({ participants: -1 })
+        .limit(6)
+        .toArray();
+      res.send(result);
+    });
+
+    app.get("/available-camps", async (req, res) => {
       const result = await campsCollection.find().toArray();
       res.send(result);
     });
