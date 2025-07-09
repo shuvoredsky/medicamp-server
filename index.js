@@ -40,6 +40,7 @@ const verifyFireBaseToken = async (req, res, next) => {
 async function run() {
   try {
     const campsCollection = client.db("campDB").collection("camps");
+    const camsJoinCollection = client.db("campsJoinDB").collection("campsJoin");
     await client.connect();
 
     app.post("/camps", async (req, res) => {
@@ -64,6 +65,13 @@ async function run() {
 
     app.get("/available-camps", async (req, res) => {
       const result = await campsCollection.find().toArray();
+      res.send(result);
+    });
+
+    app.get("/available-camps/:id", async (req, res) => {
+      const id = req.params.id;
+      const query = { _id: new ObjectId(id) };
+      const result = await campsCollection.findOne(query);
       res.send(result);
     });
 
