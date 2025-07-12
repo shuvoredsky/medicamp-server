@@ -42,6 +42,7 @@ async function run() {
   try {
     const campsCollection = client.db("campDB").collection("camps");
     const campsJoinCollection = client.db("campDB").collection("campsJoin");
+    const usersCollection = client.db("campDB").collection("users");
     await client.connect();
 
     app.post("/camps", async (req, res) => {
@@ -131,6 +132,22 @@ async function run() {
         { _id: new ObjectId(id) },
         { $set: updatedData }
       );
+
+      res.send(result);
+    });
+
+    // Route for fetching registered participants for a specific organizer
+    app.get("/registered-camps", async (req, res) => {
+      const email = req.query.email;
+      if (!email) return res.status(400).send({ error: "Email required" });
+
+      // Find registrations where organizerEmail matches
+      const query = { organizerEmail: email };
+      const result = await campsJoinCollection.find(query).toArray();
+
+      if (!result.length) {
+        return res.status(404).send({ message: "No registered camps found" });
+      }
 
       res.send(result);
     });
