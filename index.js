@@ -45,6 +45,47 @@ async function run() {
     const usersCollection = client.db("campDB").collection("users");
     await client.connect();
 
+    app.post("/users", async (req, res) => {
+      const userInfo = req.body;
+      const existing = await usersCollection.findOne({ email: userInfo.email });
+
+      if (existing) {
+        return res.send({ message: "User already exists" });
+      }
+
+      const result = await usersCollection.insertOne(userInfo);
+      res.send(result);
+    });
+
+    app.get("/users/role/:email", async (req, res) => {
+      const email = req.params.email;
+
+      try {
+        const user = await usersCollection.findOne({ email });
+
+        if (user) {
+          res.send({ role: user.role || "user" }); // Default fallback
+        } else {
+          res.status(404).send({ message: "User not found" });
+        }
+      } catch (err) {
+        console.error(err);
+        res.status(500).send({ message: "Server error" });
+      }
+    });
+
+    // Backend route
+    app.get("/participant-analytics", async (req, res) => {
+      const email = req.query.email;
+      if (!email) {
+        return res.status(400).send({ error: "Email is required" });
+      }
+
+      const result = await campsJoinCollection.find({ email }).toArray();
+
+      res.send(result);
+    });
+
     app.post("/camps", async (req, res) => {
       try {
         const campData = req.body;
