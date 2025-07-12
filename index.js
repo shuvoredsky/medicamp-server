@@ -1,7 +1,8 @@
 const express = require("express");
-const cors = require("cors");
 require("dotenv").config();
+const cors = require("cors");
 const { MongoClient, ServerApiVersion, ObjectId } = require("mongodb");
+const stripe = require("stripe")(process.env.PAYMENT_SECRET_KEY);
 const app = express();
 
 const port = process.env.PORT || 3000;
@@ -75,6 +76,22 @@ async function run() {
       res.send(result);
     });
 
+    // stripe setup
+
+    app.post("/create-payment-intent", async (req, res) => {
+      const { amount } = req.body; // e.g. 2500 for $25.00
+      try {
+        const paymentIntent = await stripe.paymentIntents.create({
+          amount,
+          currency: "usd",
+          payment_method_types: ["card"],
+        });
+        res.send({ clientSecret: paymentIntent.client_secret });
+      } catch (error) {
+        res.status(500).send({ error: error.message });
+      }
+    });
+
     app.post("/camps-join", async (req, res) => {
       const data = req.body;
       const result = await campsJoinCollection.insertOne(data);
@@ -88,6 +105,33 @@ async function run() {
         $inc: { participants: 1 },
       };
       const result = await campsCollection.updateOne(filter, updateDoc);
+      res.send(result);
+    });
+
+    app.get("/organizer-camps", async (req, res) => {
+      const email = req.query.email;
+      const query = { organizerEmail: email };
+      const result = await campsCollection.find(query).toArray();
+      res.send(result);
+    });
+
+    app.delete("/delete-camp/:campId", async (req, res) => {
+      const id = req.params.campId;
+      const result = await campsCollection.deleteOne({ _id: new ObjectId(id) });
+      res.send(result);
+    });
+
+    // const { ObjectId } = require("mongodb");
+
+    app.patch("/update-camp/:campId", async (req, res) => {
+      const id = req.params.campId;
+      const { _id, ...updatedData } = req.body; // exclude _id
+
+      const result = await campsCollection.updateOne(
+        { _id: new ObjectId(id) },
+        { $set: updatedData }
+      );
+
       res.send(result);
     });
 
