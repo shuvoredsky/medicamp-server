@@ -86,6 +86,30 @@ async function run() {
       res.send(result);
     });
 
+    app.get("/participant-profile", async (req, res) => {
+      const email = req.query.email;
+      if (!email) return res.status(400).send({ error: "Email required" });
+
+      const result = await campsJoinCollection.findOne({ email: email });
+      if (!result) {
+        return res.status(404).send({ message: "Participant not found" });
+      }
+      res.send(result);
+    });
+
+    app.patch("/update-participant/:id", async (req, res) => {
+      const id = req.params.id;
+      const updatedData = req.body;
+      const result = await campsJoinCollection.updateOne(
+        { _id: new ObjectId(id) },
+        { $set: updatedData }
+      );
+      if (result.matchedCount === 0) {
+        return res.status(404).send({ message: "Participant not found" });
+      }
+      res.send(result);
+    });
+
     app.post("/camps", async (req, res) => {
       try {
         const campData = req.body;
