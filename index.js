@@ -127,11 +127,9 @@ async function run() {
     app.patch("/update-profile", async (req, res) => {
       const { email, name, photoURL, contact } = req.body;
       if (!email || !name || !photoURL || !contact) {
-        return res
-          .status(400)
-          .send({
-            error: "All fields (email, name, photoURL, contact) are required",
-          });
+        return res.status(400).send({
+          error: "All fields (email, name, photoURL, contact) are required",
+        });
       }
 
       // Update usersCollection
@@ -155,6 +153,33 @@ async function run() {
         userUpdateResult,
         campJoinUpdateResult,
       });
+    });
+
+    // Payment History Endpoint
+    app.get("/payment-history", async (req, res) => {
+      const email = req.query.email;
+      if (!email) {
+        return res.status(400).send({ error: "Email is required" });
+      }
+
+      // Fetch payment history from campsJoinCollection based on email
+      const paymentHistory = await campsJoinCollection
+        .find({ email: email })
+        .toArray();
+
+      if (!paymentHistory.length) {
+        return res.status(404).send({ message: "No payment history found" });
+      }
+
+      // Filter relevant fields
+      const formattedHistory = paymentHistory.map((item) => ({
+        campName: item.campName,
+        fees: item.fees,
+        paymentStatus: item.status,
+        confirmationStatus: item.confirmationStatus,
+      }));
+
+      res.send(formattedHistory);
     });
 
     // User Registered Camps
