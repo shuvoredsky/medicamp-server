@@ -20,6 +20,9 @@ const client = new MongoClient(uri, {
   },
 });
 
+// Define participantCollection globally
+let participantCollection;
+
 const verifyFireBaseToken = async (req, res, next) => {
   const authHeader = req.headers?.authorization;
 
@@ -30,7 +33,6 @@ const verifyFireBaseToken = async (req, res, next) => {
 
   try {
     const decoded = await admin.auth().verifyIdToken(token);
-
     req.decoded = decoded;
     next();
   } catch (error) {
@@ -40,31 +42,42 @@ const verifyFireBaseToken = async (req, res, next) => {
 
 async function run() {
   try {
+    // Connect to MongoDB
+    await client.connect();
+    console.log("Connected to MongoDB");
+
+    // Define all collections
     const campsCollection = client.db("campDB").collection("camps");
     const campsJoinCollection = client.db("campDB").collection("campsJoin");
     const usersCollection = client.db("campDB").collection("users");
-    await client.connect();
+    const feedbacksCollection = client.db("campDB").collection("feedback");
+    const participantCollection = client
+      .db("campDB")
+      .collection("participants"); // Define globally
 
+    // Test the connection
+    await client.db("admin").command({ ping: 1 });
+    console.log(
+      "Pinged your deployment. You successfully connected to MongoDB!"
+    );
+
+    // Users
     app.post("/users", async (req, res) => {
       const userInfo = req.body;
       const existing = await usersCollection.findOne({ email: userInfo.email });
-
       if (existing) {
         return res.send({ message: "User already exists" });
       }
-
       const result = await usersCollection.insertOne(userInfo);
       res.send(result);
     });
 
     app.get("/users/role/:email", async (req, res) => {
       const email = req.params.email;
-
       try {
         const user = await usersCollection.findOne({ email });
-
         if (user) {
-          res.send({ role: user.role || "user" }); // Default fallback
+          res.send({ role: user.role || "user" });
         } else {
           res.status(404).send({ message: "User not found" });
         }
@@ -74,42 +87,160 @@ async function run() {
       }
     });
 
-    // Backend route
+    // Participant Analytics
     app.get("/participant-analytics", async (req, res) => {
       const email = req.query.email;
       if (!email) {
         return res.status(400).send({ error: "Email is required" });
       }
-
       const result = await campsJoinCollection.find({ email }).toArray();
-
       res.send(result);
     });
 
     app.get("/participant-profile", async (req, res) => {
       const email = req.query.email;
-      if (!email) return res.status(400).send({ error: "Email required" });
-
-      const result = await campsJoinCollection.findOne({ email: email });
-      if (!result) {
-        return res.status(404).send({ message: "Participant not found" });
+      if (!email) {
+        return res.status(400).send({ error: "Email is required" });
       }
+
+      // Fetch user data from usersCollection
+      const user = await usersCollection.findOne({ email });
+      if (!user) {
+        return res.status(404).send({ error: "User not found" });
+      }
+
+      // Fetch emergencyContact from campsJoinCollection (if exists)
+      const campJoinData = await campsJoinCollection.findOne({ email });
+      const contact = campJoinData?.emergencyContact || "";
+
+      // Prepare profile data
+      const profileData = {
+        name: user.name || "",
+        photoURL: user.photoURL || "",
+        contact: contact,
+      };
+
+      res.send(profileData);
+    });
+
+    // Update Profile Endpoint
+    app.patch("/update-profile", async (req, res) => {
+      const { email, name, photoURL, contact } = req.body;
+      if (!email || !name || !photoURL || !contact) {
+        return res
+          .status(400)
+          .send({
+            error: "All fields (email, name, photoURL, contact) are required",
+          });
+      }
+
+      // Update usersCollection
+      const userUpdateResult = await usersCollection.updateOne(
+        { email: email },
+        { $set: { name, photoURL } }
+      );
+      if (userUpdateResult.matchedCount === 0) {
+        return res.status(404).send({ message: "User not found" });
+      }
+
+      // Update campsJoinCollection with emergencyContact
+      const campJoinUpdateResult = await campsJoinCollection.updateOne(
+        { email: email },
+        { $set: { emergencyContact: contact } },
+        { upsert: true }
+      );
+
+      res.send({
+        message: "Profile updated successfully",
+        userUpdateResult,
+        campJoinUpdateResult,
+      });
+    });
+
+    // User Registered Camps
+    app.get("/user-registered-camps", async (req, res) => {
+      const email = req.query.email;
+      if (!email) {
+        return res.status(400).send({ error: "Email required" });
+      }
+      const result = await campsJoinCollection.find({ email: email }).toArray();
       res.send(result);
     });
 
-    app.patch("/update-participant/:id", async (req, res) => {
+    // Create Payment Intent
+    app.post("/create-payment-intent", async (req, res) => {
+      const { amount } = req.body;
+      if (!amount || amount <= 0) {
+        return res.status(400).send({ error: "Valid amount required" });
+      }
+      try {
+        const paymentIntent = await stripe.paymentIntents.create({
+          amount: amount,
+          currency: "usd",
+          automatic_payment_methods: { enabled: true },
+        });
+        res.send({ clientSecret: paymentIntent.client_secret });
+      } catch (error) {
+        res.status(500).send({
+          error: "Payment intent creation failed",
+          details: error.message,
+        });
+      }
+    });
+
+    // Update Payment Status
+    app.patch("/update-payment-status/:id", async (req, res) => {
       const id = req.params.id;
-      const updatedData = req.body;
+      const { status, transactionId, confirmationStatus } = req.body;
+      if (!status || !transactionId || !confirmationStatus) {
+        return res.status(400).send({ error: "Missing required fields" });
+      }
       const result = await campsJoinCollection.updateOne(
         { _id: new ObjectId(id) },
-        { $set: updatedData }
+        { $set: { status, transactionId, confirmationStatus } }
       );
       if (result.matchedCount === 0) {
-        return res.status(404).send({ message: "Participant not found" });
+        return res.status(404).send({ message: "Camp registration not found" });
       }
       res.send(result);
     });
 
+    // Cancel Registration
+    app.delete("/cancel-registration/:id", async (req, res) => {
+      const id = req.params.id;
+      const result = await campsJoinCollection.deleteOne({
+        _id: new ObjectId(id),
+      });
+      if (result.deletedCount === 0) {
+        return res.status(404).send({ message: "Camp registration not found" });
+      }
+      res.send(result);
+    });
+
+    // Submit Feedback
+    app.post("/submit-feedback", async (req, res) => {
+      const { campId, participantEmail, rating, comment } = req.body;
+      if (!campId || !participantEmail || !rating || !comment) {
+        return res.status(400).send({ error: "All fields are required" });
+      }
+      const feedback = {
+        campId: new ObjectId(campId),
+        participantEmail,
+        rating: parseInt(rating),
+        comment,
+        submittedAt: new Date(),
+      };
+      const result = await feedbacksCollection.insertOne(feedback);
+      res.send(result);
+    });
+
+    app.get("/submit-feedback", async (req, res) => {
+      const data = req.query; // Use req.query for GET requests
+      const result = await feedbacksCollection.find(data).toArray();
+      res.send(result);
+    });
+
+    // Camps
     app.post("/camps", async (req, res) => {
       try {
         const campData = req.body;
@@ -142,22 +273,10 @@ async function run() {
       res.send(result);
     });
 
-    // stripe setup
+    //
+    // ... (keeping only the first /create-payment-intent)
 
-    app.post("/create-payment-intent", async (req, res) => {
-      const { amount } = req.body; // e.g. 2500 for $25.00
-      try {
-        const paymentIntent = await stripe.paymentIntents.create({
-          amount,
-          currency: "usd",
-          payment_method_types: ["card"],
-        });
-        res.send({ clientSecret: paymentIntent.client_secret });
-      } catch (error) {
-        res.status(500).send({ error: error.message });
-      }
-    });
-
+    // Camps Join
     app.post("/camps-join", async (req, res) => {
       const data = req.body;
       const result = await campsJoinCollection.insertOne(data);
@@ -187,43 +306,31 @@ async function run() {
       res.send(result);
     });
 
-    // const { ObjectId } = require("mongodb");
-
     app.patch("/update-camp/:campId", async (req, res) => {
       const id = req.params.campId;
-      const { _id, ...updatedData } = req.body; // exclude _id
-
+      const { _id, ...updatedData } = req.body;
       const result = await campsCollection.updateOne(
         { _id: new ObjectId(id) },
         { $set: updatedData }
       );
-
       res.send(result);
     });
 
-    // Route for fetching registered participants for a specific organizer
     app.get("/registered-camps", async (req, res) => {
       const email = req.query.email;
       if (!email) return res.status(400).send({ error: "Email required" });
-
-      // Find registrations where organizerEmail matches
       const query = { organizerEmail: email };
       const result = await campsJoinCollection.find(query).toArray();
-
       if (!result.length) {
         return res.status(404).send({ message: "No registered camps found" });
       }
-
       res.send(result);
     });
-
-    await client.db("admin").command({ ping: 1 });
-    console.log(
-      "Pinged your deployment. You successfully connected to MongoDB!"
-    );
-  } finally {
+  } catch (error) {
+    console.error("Run error:", error);
   }
 }
+
 run().catch(console.dir);
 
 app.get("/", (req, res) => {
